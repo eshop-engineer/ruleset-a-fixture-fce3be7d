@@ -26,24 +26,26 @@ function objectId(value) {
 }
 
 // The task and cwd come from the trusted control side. This read-only collector has
-// no credential, effect, candidate artifact or evidence override input. In this fixture
+// no credential, effect, candidate artifact or untrusted evidence input. In this fixture
 // only L1 can use a GitHub-observed decision; L2 requires an independently bound reviewer.
-export async function collectL1(cwd, task, runId) {
+export async function collectL1(cwd, task, runId, { baseRef = 'main', read = get } = {}) {
+  assert.ok(['main', 'm3/integration'].includes(baseRef), 'Unexpected integration branch');
   assert.equal(task.level, 'L1', 'L2 reviewer is not configured for this collector');
   const [pull, workflow, run] = await Promise.all([
-    get('/pulls/' + id(task.pull)),
-    get('/actions/workflows/' + scopeWorkflow),
-    get('/actions/runs/' + id(runId))
+    read('/pulls/' + id(task.pull)),
+    read('/actions/workflows/' + scopeWorkflow),
+    read('/actions/runs/' + id(runId))
   ]);
   assert.equal(run.id, runId);
+  assert.equal(pull.base.ref, baseRef);
   const base = objectId(pull.base.sha);
   const head = objectId(pull.head.sha);
   const candidate = objectId(pull.merge_commit_sha);
   assert.ok(run.pull_requests.some(pr => pr.number === task.pull && pr.base.sha === base && pr.head.sha === head),
     'Workflow run has no exact PR association');
   const [merge, result] = await Promise.all([
-    get('/commits/' + candidate),
-    get('/actions/runs/' + runId + '/attempts/' + id(run.run_attempt) + '/jobs?per_page=100')
+    read('/commits/' + candidate),
+    read('/actions/runs/' + runId + '/attempts/' + id(run.run_attempt) + '/jobs?per_page=100')
   ]);
   assert.equal(result.total_count, result.jobs.length, 'Incomplete job list');
   const scopeJobs = result.jobs.filter(fixtureJob => fixtureJob.name === 'Fixture Scope Guard');
@@ -53,9 +55,9 @@ export async function collectL1(cwd, task, runId) {
   assert.equal(checkLink.origin, 'https://api.github.com');
   const checkId = checkLink.pathname.split('/').at(-1);
   assert.match(checkId, /^[0-9]+$/, 'Invalid check-run URL');
-  const check = await get('/check-runs/' + checkId);
+  const check = await read('/check-runs/' + checkId);
   const trustedScope = observeScope(cwd, base, head, candidate);
-  const currentBase = (await get('/git/ref/heads/main')).object.sha;
+  const currentBase = (await read('/git/ref/heads/' + baseRef)).object.sha;
   return verify({ pull, merge, workflow, run, job, check, currentBase, ...trustedScope },
-    { repository, baseRef: 'main', task });
+    { repository, baseRef, task });
 }

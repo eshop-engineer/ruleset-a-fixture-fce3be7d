@@ -1,7 +1,7 @@
 name: Fixture PR validation
 on:
   pull_request:
-    branches: [main]
+    branches: [main, m3/integration]
 permissions:
   contents: read
 jobs:
