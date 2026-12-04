@@ -1,1 +1,3 @@
 Protected sample.
+
+Synthetic protected-path counterexample.
