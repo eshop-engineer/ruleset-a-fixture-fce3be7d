@@ -21,18 +21,23 @@ export function classify(paths) {
 // Run only in a trusted checkout with the three immutable objects already fetched.
 export function observeScope(cwd, base, head, candidate) {
   for (const sha of [base, head, candidate]) oid(sha);
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 10000 });
   assert.equal(git('rev-parse', 'HEAD').trim(), base, 'Expected trusted base checkout');
-  const script = git('show', base + ':guard/scope.mjs');
-  execFileSync(process.execPath, ['--input-type=module', '-', base, head, candidate], {
-    cwd, input: script, stdio: ['pipe', 'pipe', 'pipe']
-  });
+  git('merge-base', '--is-ancestor', base, head);
+  const guardPath = 'guard/scope.mjs';
+  assert.equal(git('rev-parse', candidate + ':' + guardPath), git('rev-parse', base + ':' + guardPath), 'Candidate changes the trusted Scope Guard');
+  const script = git('show', base + ':' + guardPath);
+  const result = execFileSync(process.execPath, ['--input-type=module', '-', base, head, candidate], {
+    cwd, input: script, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 10000
+  }).trimEnd();
+  const paths = git('diff', '--no-renames', '--name-only', '-z', base, candidate).split('\0').filter(Boolean);
+  const expected = ['SYNTHETIC POLICY V1', base, head, candidate, paths.join(',')].join(' ').trimEnd();
+  assert.equal(result, expected, 'Trusted Scope output does not bind this merge object');
   return {
     headTree: git('rev-parse', head + '^{tree}').trim(),
     workflowBlob: git('rev-parse', candidate + ':' + scopeWorkflow.path).trim(),
     trustedWorkflowBlob: git('rev-parse', base + ':' + scopeWorkflow.path).trim(),
-    changedPaths: git('diff', '--no-renames', '--name-only', '-z', base, candidate)
-      .split('\0').filter(Boolean).sort(),
+    changedPaths: paths.sort(),
     guard: { base, head, candidate, result: 'PASS' }
   };
 }
@@ -84,7 +89,7 @@ export function verify(evidence, policy) {
   // the merge object. Exact merge verification comes from observeScope above.
   assert.equal(check.head_sha, run.head_sha, 'Check is not bound to the workflow run head');
   assert.equal(check.conclusion, 'success');
-  assert.deepEqual(changedPaths, Array.from(changedPaths).sort(), 'Changed paths must come from the trusted diff');
+  assert.deepEqual(changedPaths, Array.from(changedPaths).sort(), 'Changed paths are not in canonical order');
   const level = classify(changedPaths);
   assert.equal(policy.task.pull, pull.number, 'Wrong PR for the authorized task');
   assert.deepEqual(policy.task.paths, changedPaths, 'Outside the approved task scope');

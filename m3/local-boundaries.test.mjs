@@ -11,7 +11,7 @@ import { admitRelease, recordRelease } from './release.mjs';
 const pgBin = process.env.M3_POSTGRES_BIN;
 const migration = readFileSync(new URL('./migration.sql', import.meta.url), 'utf8');
 const migrationDigest = createHash('sha256').update(migration).digest('hex');
-const output = { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] };
+const output = { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], timeout: 20000 };
 
 test('local Git rejects stale base, stale/revoked release state and remote URLs', t => {
   const dir = mkdtempSync(join(tmpdir(), 'm3-git-'));
@@ -90,6 +90,7 @@ test('trusted Scope observes the actual merge tree and rejects the forbidden pat
 });
 
 test('PostgreSQL migration respects an isolated SQL transaction and ledger', { skip: !pgBin }, t => {
+  // Use a short root so the private Unix socket fits the system path limit.
   const dir = mkdtempSync(join('/tmp', 'm3-sql-'));
   const data = join(dir, 'pg');
   const socket = join(dir, 's');
@@ -116,7 +117,9 @@ test('PostgreSQL migration respects an isolated SQL transaction and ledger', { s
     target: 'private-local-socket', migration: migrationDigest, actions: ['migrate'], state: 'APPROVED', expires: 30
   };
   const run = (record, now, injectFailure = false) => {
-    admitRelease(record, { ...approved, receipts: {} }, 'migrate', now);
+    const observedDigest = sql('SELECT digest FROM migration_ledger');
+    const receipts = observedDigest === '' ? {} : { migrate: 'UNKNOWN' };
+    admitRelease(record, { ...approved, receipts }, 'migrate', now);
     sql('BEGIN; ' + migration + (injectFailure ? ' SELECT 1/0; ' : '') +
       " INSERT INTO migration_ledger VALUES ('" + migrationDigest + "'); COMMIT;");
   };
@@ -129,6 +132,9 @@ test('PostgreSQL migration respects an isolated SQL transaction and ledger', { s
   run(approved, 29);
   assert.equal(sql('SELECT id FROM tickets'), 'synthetic');
   assert.equal(sql('SELECT id, coalesce(note, \'empty\') FROM tickets'), 'synthetic|empty');
+  // Discard the first execution response. Read the committed schema and ledger before deciding to retry.
+  assert.throws(() => run(approved, 29), /already recorded/);
   assert.equal(sql('SELECT digest FROM migration_ledger'), migrationDigest);
+  assert.equal(sql('SELECT count(*) FROM migration_ledger'), '1');
   assert.throws(() => admitRelease(approved, { ...approved, receipts: { migrate: 'UNKNOWN' } }, 'migrate', 29), /already recorded/);
 });

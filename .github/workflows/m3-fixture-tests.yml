@@ -5,6 +5,10 @@ on:
     paths:
       - 'm3/**'
       - '.github/workflows/m3-fixture-tests.yml'
+# These tests run candidate code. Keep this job out of the trusted admission rules.
+concurrency:
+  group: m3-fixture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

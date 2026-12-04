@@ -67,6 +67,7 @@ test('L2 uses the trusted reviewer and the exact merge candidate', () => {
 const denials = [
   ['another PR with the same head', e => { e.pull.number++; }, /Wrong PR for the authorized task/],
   ['base drift', e => { e.currentBase = oid('f'); }, /Base has advanced/],
+  ['wrong merge tree', e => { e.merge.commit.tree.sha = oid('f'); }, /contain the current base/],
   ['wrong parent', e => { e.merge.parents[1].sha = oid('f'); }, /merge parents/],
   ['wrong check head', e => { e.check.head_sha = candidate; }, /workflow run head/],
   ['candidate workflow change', e => { e.workflowBlob = oid('f'); }, /differs from trusted base/],
@@ -133,4 +134,26 @@ test('release rejects expiry, revocation, drift, duplicates and uncertain migrat
   assert.throws(() => admitRelease(record, { ...observed, receipts: { migrate: 'UNKNOWN' } }, 'promote', 29), /not verified/);
   assert.throws(() => admitRelease(record, observed, 'record-release', 29), /not been read back/);
   assert.doesNotThrow(() => admitRelease(record, { ...observed, receipts: { migrate: 'VERIFIED' } }, 'promote', 29));
+});
+
+test('the read-only collector denies L2 with no independently bound reviewer', async () => {
+  const { collectL1 } = await import('./github-read.mjs');
+  await assert.rejects(collectL1('/unused', { level: 'L2' }, 9), /reviewer is not configured/);
+});
+
+test('the read-only collector rejects a run attached to a different PR before using its job', async t => {
+  const { collectL1 } = await import('./github-read.mjs');
+  const { evidence, policy } = positive();
+  const get = t.mock.method(globalThis, 'fetch', async url => {
+    const path = new URL(url).pathname.split('/').slice(4).join('/');
+    const inputs = {
+      'pulls/14': evidence.pull,
+      'actions/runs/16': { ...evidence.run, pull_requests: [{ number: 15, head: { sha: head }, base: { sha: base } }] },
+      'actions/workflows/439808803': evidence.workflow
+    };
+    assert.ok(Object.hasOwn(inputs, path), 'collector queried an unrelated GitHub resource');
+    return Response.json(inputs[path]);
+  });
+  await assert.rejects(collectL1('/unused', { ...policy.task, level: 'L1' }, 16), /no exact PR association/);
+  assert.equal(get.mock.callCount(), 3);
 });
