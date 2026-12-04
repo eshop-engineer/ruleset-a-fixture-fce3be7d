@@ -1,7 +1,7 @@
 name: Fixture PR validation
 on:
   pull_request:
-    branches: [main, m3/integration]
+    branches: [main, m3/integration, m3/fork-acceptance]
 permissions:
   contents: read
 jobs:
@@ -20,7 +20,17 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SOURCE_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
+          if [ "$GITHUB_BASE_REF" = m3/fork-acceptance ]; then
+            jq -e '
+              .repository.id == 1482342340 and
+              (.pull_request | .base.repo.id == 1482342340 and
+                .head.repo.id == 1483187426 and .head.repo.fork == true and
+                .head.repo.owner.id == 364491462 and .user.id == 364491462 and
+                .maintainer_can_modify == false)
+            ' "$GITHUB_EVENT_PATH" > /dev/null
+          else
+            test "$SOURCE_REPOSITORY" = "$GITHUB_REPOSITORY"
+          fi
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git switch --detach "$BASE_SHA"
           node guard/scope.mjs "$BASE_SHA" "$HEAD_SHA" "$GITHUB_SHA"

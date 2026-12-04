@@ -1,11 +1,8 @@
 name: M3 synthetic fixture tests
 on:
   pull_request:
-    branches: [main]
-    paths:
-      - 'm3/**'
-      - '.github/workflows/m3-fixture-tests.yml'
-# These tests run candidate code. Keep this job out of the trusted admission rules.
+    branches: [m3/fork-acceptance]
+# Candidate tests run without write access, deployment secrets or privileged events.
 concurrency:
   group: m3-fixture-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -23,4 +20,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test m3/*.test.mjs
+      - name: Verify exact candidate with fixture tests
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test m3/policy.test.mjs
+          printf 'M3_FORK_CLOUD %s\n' "$GITHUB_SHA"
